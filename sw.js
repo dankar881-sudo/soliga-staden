@@ -1,7 +1,7 @@
 // Cache names are scoped because several GitHub Pages projects can share one origin.
 const scope = self.registration.scope;
 const prefix = 'soliga-staden:' + scope + ':';
-const cacheName = prefix + '1';
+const cacheName = prefix + '2';
 const shell = new URL('index.html', scope).href;
 const paths = ['index.html', 'app.webmanifest', 'installation.js', 'ikon-192.png',
   'ikon-512.png', 'ikon-maskbar.png', 'ikon-apple.png'];

@@ -6454,7 +6454,7 @@ function driveRocket(v,dt,inp){
     const prev=Math.ceil(v.clock);v.clock-=dt;
     rocketMessage("Uppskjutning om "+Math.max(1,Math.ceil(v.clock))+" · E / ↩ avbryter");
     if(prev!==Math.ceil(v.clock))SND.tone(570,.13,"sine",.07);
-    if(v.clock<=0){v.phase="ascent";v.clock=0;SND.burst(.85,290,.14);}
+    if(v.clock<=0){v.phase="ascent";v.clock=0;SND.rocket();}
     return;
   }
   if(v.phase==="orbit"){
@@ -6801,7 +6801,7 @@ function updateNPCs(dt, t, playerPos) {
     const sirenPull = G.ride && G.ride.siren > 0 && Math.hypot(playerPos.x - p.x, playerPos.z - p.z) < 28;
     if (sirenPull) target = 0;
     const dP = playerPos.y < 6 ? check(playerPos, 1) : 0;
-    if (dP) { target = Math.min(target, Math.max(0, dP - 6) * 0.8); c.honkT -= dt; if (c.honkT <= 0 && dP < 9 && G.started) { c.honkT = 4; if (Math.hypot(camera.position.x - p.x, camera.position.z - p.z) < 60) SND.honkSmall(); } }
+    if (dP) { target = Math.min(target, Math.max(0, dP - 6) * 0.8); c.honkT -= dt; if (c.honkT <= 0 && dP < 9 && G.started) { c.honkT = 4; if (Math.hypot(camera.position.x - p.x, camera.position.z - p.z) < 60) SND.honkSmall(p); } }
     for (const o of NPCS) if (o !== c) { const d = check(o.root.position, 0); if (d) target = Math.min(target, Math.max(0, d - 7) * 0.9); }
     c.cur = damp(c.cur, target, target < c.cur ? 4 : 1.4, dt);
     p.addScaledVector(_fw, c.cur * dt);
@@ -6831,12 +6831,12 @@ function updateTrain(dt, driving, input, playerPos) {
     T.waiting = 3;
   } else if (T.waiting > 0) {
     T.waiting -= dt; T.speed = damp(T.speed, 0, 3, dt);
-    if (T.waiting <= 0) { T.departing = 1; if (Math.hypot(T.cars[0].position.x - playerPos.x, T.cars[0].position.z - playerPos.z) < 90) SND.whistle(); }
+    if (T.waiting <= 0) { T.departing = 1; if (Math.hypot(T.cars[0].position.x - playerPos.x, T.cars[0].position.z - playerPos.z) < 90) SND.whistle(T.cars[0].position); }
   } else {
     let next = null, dn = 1e9;
     for (const st of STATIONS) { let d = ((st.s - T.s) % trackLen + trackLen) % trackLen; if (d < 1) d += trackLen; if (d < dn) { dn = d; next = st; } }
     let cruise = Math.min(13, 0.9 + dn * 0.22);
-    if (trainObstacle(T.s, playerPos)) { cruise = 0; T.blockT = (T.blockT || 0) - dt; if (T.blockT <= 0) { T.blockT = 3.5; SND.whistle(); setHint("Tuut! Se upp för tåget! 🚂"); } }
+    if (trainObstacle(T.s, playerPos)) { cruise = 0; T.blockT = (T.blockT || 0) - dt; if (T.blockT <= 0) { T.blockT = 3.5; SND.whistle(T.cars[0].position); setHint("Tuut! Se upp för tåget! 🚂"); } }
     T.speed = damp(T.speed, cruise, cruise < T.speed ? 2.5 : 0.8, dt);
     const step = T.speed * dt;
     if (dn <= step + 0.3) { T.s = next.s; T.waiting = 8; T.speed = 0; }
@@ -7043,136 +7043,630 @@ G.score = parseInt(store("score") || "0", 10) || 0;
 // ======================================================================
 // LJUD (Web Audio — allt syntetiseras, inga ljudfiler)
 // ======================================================================
+// ===== LJUD =====
+// Allt ljud skapas i koden med Web Audio (inga ljudfiler): motorer med varvtal och växlar,
+// sirener, tutor, djur, fåglar, regn och vind. Ljud i världen hörs från rätt håll (3D) och får eko.
+const sfin = (v, d) => (typeof v === "number" && isFinite(v) ? v : d || 0);
+// Motorprofiler: idle/max = tändfrekvens (Hz) på tomgång/fullvarv, gears = antal växlar,
+// tone/sub = ton och bas, drive = distorsion, lp* = lågpass (Hz), body = avgasresonans,
+// n* = brus (insug, rotor, jetdån), am/blade = pulsning (dieselknack, rotorblad), whine = turbintjut.
 const ENG_PROFILES = {
-  car: { f0: 40, f1: 118, c0: 260, c1: 1300, vol: 0.05 },
-  sport: { f0: 52, f1: 185, c0: 380, c1: 2400, vol: 0.05 },
-  race: { f0: 60, f1: 210, c0: 450, c1: 2800, vol: 0.05 },
-  truck: { f0: 30, f1: 82, c0: 200, c1: 900, vol: 0.065 },
-  monster: { f0: 26, f1: 78, c0: 180, c1: 850, vol: 0.075 },
-  tractor: { f0: 28, f1: 58, c0: 180, c1: 600, vol: 0.06, lfo: 9, lfoA: 0.03 },
-  heli: { f0: 44, f1: 58, c0: 140, c1: 260, vol: 0.02, nvol: 0.06, nf: 320, lfo: 12, lfoA: 0.05 },
-  plane: { f0: 72, f1: 135, c0: 500, c1: 1700, vol: 0.045, nvol: 0.015, nf: 900 },
-  jet: { f0: 0, f1: 0, c0: 100, c1: 100, vol: 0, nvol: 0.065, nf: 900, nf1: 2600 },
-  boat: { f0: 24, f1: 52, c0: 180, c1: 520, vol: 0.06, lfo: 7, lfoA: 0.035 },
-  train: { f0: 22, f1: 30, c0: 120, c1: 200, vol: 0.03 }
+  car: { idle: 27, max: 165, gears: 5, tone: 1, sub: 0.55, drive: 1.7, lp0: 420, lp1: 2000, lpT: 900, body: 125, bodyG: 5, vol: 0.2, nvol: 0.045, nf0: 500, nf1: 1500, nq: 0.7 },
+  sport: { idle: 56, max: 420, gears: 6, tone: 1, sub: 0.35, drive: 2.6, lp0: 700, lp1: 4400, lpT: 1600, body: 270, bodyG: 6, vol: 0.19, nvol: 0.06, nf0: 900, nf1: 2800, nq: 0.8, pops: true },
+  race: { idle: 68, max: 500, gears: 6, tone: 1, sub: 0.3, drive: 3, lp0: 820, lp1: 5200, lpT: 1900, body: 330, bodyG: 6, vol: 0.18, nvol: 0.07, nf0: 1100, nf1: 3300, nq: 0.8, pops: true },
+  truck: { idle: 30, max: 100, gears: 6, tone: 1, sub: 0.75, drive: 2.1, lp0: 280, lp1: 1150, lpT: 600, body: 95, bodyG: 6, vol: 0.18, nvol: 0.06, nf0: 380, nf1: 950, nq: 0.9, am: 0.5, amD: 0.22 },
+  monster: { idle: 42, max: 225, gears: 4, tone: 1, sub: 0.85, drive: 3.2, lp0: 320, lp1: 1700, lpT: 900, body: 115, bodyG: 8, vol: 0.075, nvol: 0.05, nf0: 420, nf1: 1200, nq: 0.8, pops: true },
+  tractor: { idle: 24, max: 70, gears: 4, tone: 1, sub: 0.6, drive: 2, lp0: 250, lp1: 820, lpT: 400, body: 85, bodyG: 6, vol: 0.23, nvol: 0.04, nf0: 300, nf1: 700, nq: 0.8, am: 1, amD: 0.45 },
+  heli: { idle: 22, max: 26, gears: 0, tone: 0.5, sub: 0.7, drive: 1.4, lp0: 320, lp1: 520, lpT: 120, body: 70, bodyG: 4, vol: 0.36, nvol: 0.45, nf0: 420, nf1: 560, nq: 0.5, blade: 11.5, amD: 0.8, pulse: true, whine: 0.022, w0: 3300, w1: 3900 },
+  plane: { idle: 60, max: 118, gears: 0, tone: 1, sub: 0.3, drive: 2.2, lp0: 900, lp1: 2500, lpT: 600, body: 300, bodyG: 4, vol: 0.27, nvol: 0.05, nf0: 1200, nf1: 2600, nq: 0.7, am: 0.5, amD: 0.22, pulse: true },
+  jet: { idle: 30, max: 40, gears: 0, tone: 0, sub: 0.25, drive: 1, lp0: 1500, lp1: 6500, lpT: 1200, body: 160, bodyG: 4, vol: 0.55, nvol: 0.9, nf0: 700, nf1: 2000, nq: 0.45, whine: 0.04, w0: 1500, w1: 4300 },
+  boat: { idle: 24, max: 150, gears: 0, tone: 1, sub: 0.5, drive: 1.8, lp0: 320, lp1: 1450, lpT: 600, body: 110, bodyG: 5, vol: 0.2, nvol: 0.12, nf0: 650, nf1: 1300, nq: 0.6, am: 0.5, amD: 0.18 },
+  train: { idle: 17, max: 23, gears: 0, tone: 0.4, sub: 0.9, drive: 1.2, lp0: 180, lp1: 380, lpT: 120, body: 60, bodyG: 4, vol: 0.2, nvol: 0.05, nf0: 2600, nf1: 3600, nq: 0.35, clack: true }
 };
 const SND = {
-  ctx: null, master: null, on: store("sound") !== "0", noise: null, eng: null, amb: null, prof: null, nextChirp: 2, sirenT: 0, sirenAlt: 0, stepPhase: 0,
+  ctx: null, master: null, bus: null, verbIn: null, on: store("sound") !== "0", ready: false, errShown: false,
+  noise: null, pink: null, brown: null, eng: null, amb: null, prof: null,
+  nextChirp: 2, nextCricket: 1, nextDrop: 0, sirenT: 0, sirenAlt: 0, stepPhase: 0,
+  rpm: 0, gear: 0, shiftT: 0, revKick: 0, jit: 0, lastT: 0, lastThr: 0, clack: 0, startT: 0, gust: 0.5, gustT: 0, lap: 0, lx: 0, lz: 0, city: null,
   init() {
-    if (this.ctx) { if (this.ctx.state === "suspended") this.ctx.resume(); return; }
+    if (this.ctx) { if (this.ctx.state === "suspended" && !document.hidden) this.ctx.resume(); return; }
     try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; }
+    try { this.build(); this.ready = true; } catch (e) { console.error("[Soliga Staden] ljudet kunde inte starta:", e); }
+  },
+  setOn(on) { this.on = on; store("sound", on ? 1 : 0); if (this.master && this.ctx) this.master.gain.setTargetAtTime(on ? 0.85 : 0, this.ctx.currentTime, 0.05); },
+
+  // ---------- uppbyggnad ----------
+  build() {
     const c = this.ctx;
-    this.master = c.createGain(); this.master.gain.value = this.on ? 0.85 : 0; this.master.connect(c.destination);
-    const buf = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-    this.noise = buf;
-    const e = {};
-    e.o1 = c.createOscillator(); e.o1.type = "sawtooth";
-    e.o2 = c.createOscillator(); e.o2.type = "square";
-    e.f = c.createBiquadFilter(); e.f.type = "lowpass"; e.f.Q.value = 1.6;
-    e.g = c.createGain(); e.g.gain.value = 0;
-    e.o1.connect(e.f); e.o2.connect(e.f); e.f.connect(e.g); e.g.connect(this.master);
-    e.n = c.createBufferSource(); e.n.buffer = buf; e.n.loop = true;
-    e.nf = c.createBiquadFilter(); e.nf.type = "bandpass"; e.nf.Q.value = 0.8;
-    e.ng = c.createGain(); e.ng.gain.value = 0;
-    e.n.connect(e.nf); e.nf.connect(e.ng); e.ng.connect(this.master);
-    e.lfo = c.createOscillator(); e.lfoG = c.createGain(); e.lfoG.gain.value = 0;
-    e.lfo.connect(e.lfoG); e.lfoG.connect(e.g.gain); e.lfoG.connect(e.ng.gain);
-    e.o1.start(); e.o2.start(); e.n.start(); e.lfo.start();
+    this.master = this.gain(this.on ? 0.85 : 0); this.master.connect(c.destination);
+    const k = (this.comp = c.createDynamicsCompressor());
+    k.threshold.value = -15; k.knee.value = 12; k.ratio.value = 4; k.attack.value = 0.004; k.release.value = 0.25;
+    k.connect(this.master);
+    this.bus = this.gain(1); this.bus.connect(k);
+    this.noise = this.noiseBuf(0, 2); this.pink = this.noiseBuf(1, 3); this.brown = this.noiseBuf(2, 3);
+    this.verb = c.createConvolver(); this.verb.buffer = this.impulse(1.5);
+    this.verbIn = this.gain(1); this.vOut = this.gain(0.6);
+    this.verbIn.connect(this.verb); this.verb.connect(this.vOut); this.vOut.connect(k);
+    this.waves = {
+      engine: this.wave(48, (n) => Math.pow(n, -0.75) * (1 + 0.7 * Math.exp(-((n - 4) * (n - 4)) / 6)), true),
+      pulse: this.wave(10, (n) => 1 - n / 11, false),
+      siren: this.wave(24, (n) => (n % 2 ? 1 / n : 0.06 / n), false)
+    };
+    this.clip = this.curve(2.5);
+    this.applause = this.clapBuf(1.9);
+    this.buildEngine(); this.buildAmbient(); this.findPlaces();
+  },
+  gain(v) { const g = this.ctx.createGain(); g.gain.value = v; return g; },
+  filt(type, f, q) { const b = this.ctx.createBiquadFilter(); b.type = type; b.frequency.value = f; if (q != null) b.Q.value = q; return b; },
+  osc(type, f, t) { const o = this.ctx.createOscillator(); if (typeof type === "string") o.type = type; else o.setPeriodicWave(type); o.frequency.setValueAtTime(Math.max(1, f), t); return o; },
+  src(buf, t, dur) { const s = this.ctx.createBufferSource(); s.buffer = buf; s.loop = true; s.start(t, Math.random() * buf.duration * 0.9); s.stop(t + dur + 0.05); return s; },
+  done(s, node) { s.onended = () => { try { node.disconnect(); } catch (e) { /* redan frånkopplad */ } }; },
+  wave(N, amp, rnd) {
+    const re = new Float32Array(N + 1), im = new Float32Array(N + 1);
+    for (let n = 1; n <= N; n++) { const a = amp(n), ph = rnd ? (n * 2.39996323) % 6.2831853 : 0; re[n] = a * Math.cos(ph); im[n] = a * Math.sin(ph); }
+    return this.ctx.createPeriodicWave(re, im);
+  },
+  curve(k) { const n = 1024, a = new Float32Array(n), d = Math.tanh(k); for (let i = 0; i < n; i++) a[i] = Math.tanh(k * ((i / (n - 1)) * 2 - 1)) / d; return a; },
+  // brus: 0 = vitt, 1 = rosa, 2 = brunt. Skarven överbryggas så att loopen inte klickar.
+  noiseBuf(kind, secs) {
+    const c = this.ctx, sr = c.sampleRate, n = Math.floor(sr * secs), f = Math.floor(sr * 0.05), s = new Float32Array(n + f);
+    let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0, br = 0;
+    for (let i = 0; i < n + f; i++) {
+      const w = Math.random() * 2 - 1;
+      if (kind === 1) {
+        b0 = 0.99886 * b0 + w * 0.0555179; b1 = 0.99332 * b1 + w * 0.0750759; b2 = 0.969 * b2 + w * 0.153852;
+        b3 = 0.8665 * b3 + w * 0.3104856; b4 = 0.55 * b4 + w * 0.5329522; b5 = -0.7616 * b5 - w * 0.016898;
+        s[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362; b6 = w * 0.115926;
+      } else if (kind === 2) { br = (br + 0.02 * w) / 1.02; s[i] = br; } else s[i] = w;
+    }
+    const b = c.createBuffer(1, n, sr), d = b.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < n; i++) { const a = i / f, v = i < f ? s[i] * Math.sqrt(a) + s[n + i] * Math.sqrt(1 - a) : s[i]; d[i] = v; peak = Math.max(peak, Math.abs(v)); }
+    const g = 0.95 / (peak || 1); for (let i = 0; i < n; i++) d[i] *= g;
+    return b;
+  },
+  // efterklang: ett mörknande brus som klingar av, som utomhus mellan hus
+  impulse(secs) {
+    const c = this.ctx, sr = c.sampleRate, n = Math.floor(sr * secs), pre = Math.floor(sr * 0.012), b = c.createBuffer(2, n, sr);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = b.getChannelData(ch); let lp = 0;
+      for (let i = pre; i < n; i++) { const x = (i - pre) / (n - pre); lp += (0.7 - 0.55 * x) * (Math.random() * 2 - 1 - lp); d[i] = lp * Math.exp(-x * secs * 3.4) * (1 - x); }
+    }
+    return b;
+  },
+  // applåder: många korta handklapp utspridda i stereo
+  clapBuf(secs) {
+    const c = this.ctx, sr = c.sampleRate, n = Math.floor(sr * secs), b = c.createBuffer(2, n, sr), L = b.getChannelData(0), R = b.getChannelData(1);
+    for (let k = 0; k < 120; k++) {
+      const t0 = Math.pow(Math.random(), 1.5) * (secs - 0.15), i0 = Math.floor(t0 * sr), len = Math.floor(sr * 0.035);
+      const amp = (0.3 + Math.random() * 0.7) * (1 - (0.7 * t0) / secs), pan = Math.random(), tau = sr * (0.0025 + Math.random() * 0.004);
+      for (let i = 0; i < len && i0 + i < n; i++) { const v = (Math.random() * 2 - 1) * amp * Math.exp(-i / tau); L[i0 + i] += v * Math.sqrt(1 - pan); R[i0 + i] += v * Math.sqrt(pan); }
+    }
+    let peak = 0; for (let i = 0; i < n; i++) peak = Math.max(peak, Math.abs(L[i]), Math.abs(R[i]));
+    const g = 0.9 / (peak || 1); for (let i = 0; i < n; i++) { L[i] *= g; R[i] *= g; }
+    return b;
+  },
+  // skicka ett ljud ut: med position hörs det från rätt håll och tystnar på avstånd; rev = eko
+  out(node, pos, rev, pan) {
+    const c = this.ctx;
+    if (pos && isFinite(pos.x) && isFinite(pos.z)) {
+      const p = c.createPanner(), y = isFinite(pos.y) ? pos.y : 1;
+      p.panningModel = "equalpower"; p.distanceModel = "inverse"; p.refDistance = 9; p.rolloffFactor = 1.1; p.maxDistance = 600;
+      if (p.positionX) { p.positionX.value = pos.x; p.positionY.value = y; p.positionZ.value = pos.z; } else p.setPosition(pos.x, y, pos.z);
+      node.connect(p); p.connect(this.bus);
+      if (rev) { const d = Math.hypot(pos.x - this.lx, pos.z - this.lz), s = this.gain(rev * Math.min(1, 4 / Math.sqrt(Math.max(d, 1)))); node.connect(s); s.connect(this.verbIn); }
+      return;
+    }
+    let o = node;
+    if (pan && c.createStereoPanner) { const sp = c.createStereoPanner(); sp.pan.value = clamp(pan, -1, 1); node.connect(sp); o = sp; }
+    o.connect(this.bus);
+    if (rev) { const s = this.gain(rev); node.connect(s); s.connect(this.verbIn); }
+  },
+  findPlaces() {
+    try {
+      if (typeof BLOCKS !== "undefined" && BLOCKS.length) {
+        let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
+        for (const b of BLOCKS) { x0 = Math.min(x0, b.x0); x1 = Math.max(x1, b.x1); z0 = Math.min(z0, b.z0); z1 = Math.max(z1, b.z1); }
+        if (isFinite(x0 + x1 + z0 + z1)) this.city = { x0, x1, z0, z1 };
+      }
+    } catch (e) { this.city = null; }
+  },
+
+  // ---------- motor ----------
+  buildEngine() {
+    const c = this.ctx, e = {};
+    e.o1 = c.createOscillator(); e.o1.setPeriodicWave(this.waves.engine);
+    e.o2 = c.createOscillator(); e.o2.setPeriodicWave(this.waves.engine); e.o2.detune.value = 14;
+    e.sub = c.createOscillator(); e.sub.type = "triangle";
+    e.g1 = this.gain(0); e.g2 = this.gain(0); e.gs = this.gain(0);
+    e.drive = this.gain(1); e.sh = c.createWaveShaper(); e.sh.curve = this.curve(1.4); e.sh.oversample = "2x";
+    e.n = c.createBufferSource(); e.n.buffer = this.pink; e.n.loop = true;
+    e.nf = this.filt("bandpass", 800, 0.7); e.ng = this.gain(0);
+    e.lfo = c.createOscillator(); e.lfo.frequency.value = 10; e.lfoG = this.gain(0);
+    e.am = this.gain(1);
+    e.body = this.filt("peaking", 120, 1.2); e.body.gain.value = 4;
+    e.lp = this.filt("lowpass", 800, 0.9);
+    e.whine = c.createOscillator(); e.whine.frequency.value = 3000; e.wg = this.gain(0);
+    e.out = this.gain(0);
+    e.o1.connect(e.g1); e.o2.connect(e.g2); e.sub.connect(e.gs);
+    e.g1.connect(e.drive); e.g2.connect(e.drive); e.gs.connect(e.drive);
+    e.drive.connect(e.sh); e.sh.connect(e.am);
+    e.n.connect(e.nf); e.nf.connect(e.ng); e.ng.connect(e.am);
+    e.lfo.connect(e.lfoG); e.lfoG.connect(e.am.gain);
+    e.am.connect(e.body); e.body.connect(e.lp); e.lp.connect(e.out);
+    e.whine.connect(e.wg); e.wg.connect(e.out);
+    e.out.connect(this.bus); const send = this.gain(0.05); e.out.connect(send); send.connect(this.verbIn);
+    for (const s of [e.o1, e.o2, e.sub, e.n, e.lfo, e.whine]) s.start();
     this.eng = e;
-    // väder och vind
-    const a = {};
-    a.rain = c.createBufferSource(); a.rain.buffer = buf; a.rain.loop = true;
-    a.rf = c.createBiquadFilter(); a.rf.type = "lowpass"; a.rf.frequency.value = 1400;
-    a.rg = c.createGain(); a.rg.gain.value = 0;
-    a.rain.connect(a.rf); a.rf.connect(a.rg); a.rg.connect(this.master); a.rain.start();
-    a.wind = c.createBufferSource(); a.wind.buffer = buf; a.wind.loop = true; a.wind.playbackRate.value = 0.5;
-    a.wf = c.createBiquadFilter(); a.wf.type = "lowpass"; a.wf.frequency.value = 420;
-    a.wg = c.createGain(); a.wg.gain.value = 0;
-    a.wind.connect(a.wf); a.wf.connect(a.wg); a.wg.connect(this.master); a.wind.start();
-    this.amb = a;
-  },
-  setOn(on) { this.on = on; store("sound", on ? 1 : 0); if (this.master) this.master.gain.setTargetAtTime(on ? 0.85 : 0, this.ctx.currentTime, 0.05); },
-  tone(f, dur, type, vol, delay, slide) {
-    const c = this.ctx; if (!c || !this.on) return;
-    const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + (delay || 0);
-    o.type = type || "square"; o.frequency.setValueAtTime(f, t);
-    if (slide) o.frequency.linearRampToValueAtTime(slide, t + dur);
-    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol || 0.12, t + 0.015); g.gain.linearRampToValueAtTime(0, t + dur);
-    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + dur + 0.05);
-  },
-  burst(dur, freq, vol, delay, type, q) {
-    const c = this.ctx; if (!c || !this.on) return;
-    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), t = c.currentTime + (delay || 0);
-    s.buffer = this.noise; f.type = type || "lowpass"; f.frequency.value = freq; f.Q.value = q || 0.8;
-    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
-    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 1.5); s.stop(t + dur + 0.05);
-  },
-  chime() { this.tone(880, 0.1, "sine", 0.16); this.tone(1318, 0.18, "sine", 0.16, 0.08); },
-  fanfare() { [523, 659, 784, 1046].forEach((f, i) => this.tone(f, 0.2, "triangle", 0.16, i * 0.13)); },
-  pop() { this.burst(0.08, 900, 0.3); this.tone(220, 0.06, "square", 0.08); },
-  kick() { this.burst(0.12, 300, 0.35); },
-  thud() { this.burst(0.18, 160, 0.4); },
-  splash() { this.burst(0.5, 1400, 0.18, 0, "bandpass"); },
-  step(snow) { this.burst(0.05, snow ? 2400 : 500, snow ? 0.05 : 0.04, 0, snow ? "highpass" : "lowpass"); },
-  bark() { this.tone(680, 0.07, "square", 0.13); this.tone(500, 0.09, "square", 0.13, 0.12); },
-  moo() { this.tone(150, 0.9, "sawtooth", 0.09, 0, 110); },
-  meow() { this.tone(700, 0.35, "triangle", 0.08, 0, 950); this.tone(950, 0.3, "triangle", 0.07, 0.3, 600); },
-  quack() { this.tone(420, 0.1, "sawtooth", 0.06, 0, 360); },
-  bell() { this.tone(1320, 0.25, "triangle", 0.08); this.tone(1760, 0.2, "sine", 0.04); },
-  whistle() { this.tone(587, 1.0, "sine", 0.18); this.tone(880, 1.0, "sine", 0.1); this.tone(740, 0.5, "sine", 0.08, 1.05); },
-  honkSmall() { this.tone(400, 0.18, "square", 0.05); this.tone(500, 0.18, "square", 0.05); },
-  cheer() { this.burst(1.4, 1800, 0.14, 0, "bandpass", 0.4); this.fanfare(); },
-  thunder() { this.burst(2.2, 110, 0.55, 0); this.burst(1.8, 180, 0.35, 0.25); this.burst(2.8, 75, 0.42, 0.65); },
-  refuel() { for (let k = 0; k < 5; k++) this.tone(240 + k * 70, 0.12, "sine", 0.1, k * 0.16, 360 + k * 80); },
-  jingle() { [523, 523, 784, 784, 880, 880, 784, 698, 698, 659, 659, 587, 587, 523].forEach((f, i) => this.tone(f, i % 7 === 6 ? 0.42 : 0.2, "triangle", 0.15, i * 0.24)); },
-  honk(kind) {
-    if (kind === "sport" || kind === "race") { this.tone(523, 0.22, "square", 0.1); this.tone(659, 0.22, "square", 0.1); }
-    else if (kind === "monster") this.tone(92, 0.55, "sawtooth", 0.2);
-    else if (kind === "bus" || kind === "tractor") this.tone(196, 0.45, "square", 0.17);
-    else if (kind === "boat") { this.tone(131, 0.9, "sine", 0.25); this.tone(196, 0.9, "sine", 0.1); }
-    else if (kind === "train") this.whistle();
-    else if (kind === "heli" || kind === "plane" || kind === "jet" || kind === "jumbo") this.tone(220, 0.5, "sawtooth", 0.09, 0, 470);
-    else { this.tone(440, 0.25, "square", 0.12); this.tone(554, 0.25, "square", 0.12); }
-  },
-  siren(kind) {
-    if (kind === "police") { this.tone(620, 0.5, "sawtooth", 0.07, 0, 1150); this.tone(1150, 0.5, "sawtooth", 0.07, 0.5, 620); }
-    else { this.tone(466, 0.42, "square", 0.08); this.tone(622, 0.42, "square", 0.08, 0.45); }
   },
   setEngine(kind) {
-    this.prof = kind ? ENG_PROFILES[kind] || ENG_PROFILES.car : null;
-    if (!this.eng) return;
-    const e = this.eng, t = this.ctx.currentTime;
-    if (!this.prof) { e.g.gain.setTargetAtTime(0, t, 0.15); e.ng.gain.setTargetAtTime(0, t, 0.15); e.lfoG.gain.setTargetAtTime(0, t, 0.1); return; }
-    e.lfo.frequency.setTargetAtTime(this.prof.lfo || 10, t, 0.05);
-    e.lfoG.gain.setTargetAtTime(this.prof.lfoA || 0, t, 0.1);
+    const p = (this.prof = kind ? ENG_PROFILES[kind] || ENG_PROFILES.car : null), e = this.eng, t = this.ctx.currentTime;
+    if (!p) { for (const g of [e.out, e.ng, e.wg, e.lfoG]) g.gain.setTargetAtTime(0, t, 0.15); return; }
+    this.rpm = 0; this.gear = 0; this.shiftT = 0; this.lastThr = 0; this.clack = 0; this.lastT = t;
+    this.startT = t + (kind === "jet" || kind === "heli" ? 0.6 : kind === "train" ? 0.2 : 0.42);
+    e.g1.gain.setTargetAtTime(0.5 * p.tone, t, 0.05); e.g2.gain.setTargetAtTime(0.35 * p.tone, t, 0.05); e.gs.gain.setTargetAtTime(0.55 * p.sub, t, 0.05);
+    e.body.frequency.setValueAtTime(p.body, t); e.body.gain.setValueAtTime(p.bodyG, t); e.nf.Q.setValueAtTime(p.nq, t);
+    if (p.pulse) e.lfo.setPeriodicWave(this.waves.pulse); else e.lfo.type = "sine";
+    const D = (p.amD || 0) * (p.pulse ? 0.75 : 0.5);
+    e.am.gain.setTargetAtTime(1 - D, t, 0.05); e.lfoG.gain.setTargetAtTime(D, t, 0.05);
+    if (!p.whine) e.wg.gain.setTargetAtTime(0, t, 0.1);
   },
+  // sf = fart 0–1, thr = gas 0–1, extra = rotorns varv för helikoptern
   updateEngine(sf, thr, extra) {
-    if (!this.eng || !this.prof) return;
-    const p = this.prof, e = this.eng, t = this.ctx.currentTime;
-    const f = p.f0 + (p.f1 - p.f0) * sf + thr * 6;
-    e.o1.frequency.setTargetAtTime(Math.max(f, 1), t, 0.08);
-    e.o2.frequency.setTargetAtTime(Math.max(f * 0.5, 1), t, 0.08);
-    e.f.frequency.setTargetAtTime(p.c0 + (p.c1 - p.c0) * Math.max(sf, thr * 0.6), t, 0.08);
-    e.g.gain.setTargetAtTime(p.vol * (0.55 + 0.45 * thr + 0.3 * sf), t, 0.1);
-    e.nf.frequency.setTargetAtTime((p.nf || 800) + ((p.nf1 || p.nf || 800) - (p.nf || 800)) * sf, t, 0.1);
-    e.ng.gain.setTargetAtTime((p.nvol || 0) * (0.5 + 0.7 * sf) * (extra == null ? 1 : extra), t, 0.1);
-    if (p.lfo) e.lfo.frequency.setTargetAtTime(p.lfo * (0.8 + sf * 0.6), t, 0.1);
+    const p = this.prof; if (!p) return;
+    const e = this.eng, t = this.ctx.currentTime;
+    sf = clamp(sfin(sf), 0, 1); thr = clamp(sfin(thr), 0, 1);
+    const x = extra == null ? 1 : clamp(sfin(extra, 1), 0, 1), dt = clamp(t - (this.lastT || t), 0, 0.1);
+    this.lastT = t;
+    let r;
+    if (p.gears) {
+      // automatlåda: varvet stiger i varje växel och faller vid uppväxling
+      const s = Math.pow(sf, 0.8) * p.gears, g = Math.min(p.gears - 1, Math.floor(s)), w = Math.min(1, s - g);
+      r = sf < 0.02 ? 0 : g === 0 ? 0.08 + 0.8 * w : 0.34 + 0.62 * w;
+      if (g !== this.gear) { if (g > this.gear) this.shiftT = 0.16; this.gear = g; }
+      r += thr * (sf < 0.05 ? 0.3 : 0.06);
+    } else r = sf * 0.85 + thr * 0.2;
+    if (this.revKick > 0) { r += this.revKick; this.revKick = Math.max(0, this.revKick - dt * 0.9); }
+    this.shiftT = Math.max(0, this.shiftT - dt);
+    r = clamp(r, 0, 1.05);
+    this.rpm += (r - this.rpm) * Math.min(1, dt * (r < this.rpm ? (this.shiftT > 0 ? 14 : 6) : 4.5));
+    this.jit = this.jit * 0.85 + (Math.random() - 0.5) * 0.012;   // lite ojämn gång, som en riktig motor
+    const R = this.rpm, f = (p.idle + (p.max - p.idle) * R) * (1 + this.jit), load = this.shiftT > 0 ? thr * 0.25 : thr;
+    const on = t < this.startT ? 0 : 1, spin = p.blade ? x : 1;
+    e.o1.frequency.setTargetAtTime(f, t, 0.03); e.o2.frequency.setTargetAtTime(f, t, 0.03); e.sub.frequency.setTargetAtTime(f * 0.5, t, 0.03);
+    e.lp.frequency.setTargetAtTime(Math.min(16000, p.lp0 + (p.lp1 - p.lp0) * R + p.lpT * load), t, 0.05);
+    e.drive.gain.setTargetAtTime(p.drive * (0.55 + 0.45 * load), t, 0.06);
+    e.out.gain.setTargetAtTime(on * p.vol * (0.5 + 0.25 * R + 0.35 * load) * (p.blade ? 0.25 + 0.75 * x : 1), t, 0.08);
+    e.ng.gain.setTargetAtTime(p.nvol * (0.35 + 0.65 * R) * spin * (0.7 + 0.3 * load), t, 0.08);
+    e.nf.frequency.setTargetAtTime(p.nf0 + (p.nf1 - p.nf0) * R, t, 0.08);
+    if (p.blade) e.lfo.frequency.setTargetAtTime(p.blade * (0.45 + 0.55 * x), t, 0.15);
+    else if (p.am) e.lfo.frequency.setTargetAtTime(Math.max(1, f * p.am), t, 0.03);
+    if (p.whine) { e.whine.frequency.setTargetAtTime(p.w0 + (p.w1 - p.w0) * R, t, 0.1); e.wg.gain.setTargetAtTime(on * p.whine * (0.3 + 0.7 * R) * spin, t, 0.1); }
+    if (p.pops && this.lastThr > 0.5 && thr < 0.1 && R > 0.4) this.crackle(R);   // smällar i avgasröret när man släpper gasen
+    this.lastThr = thr;
+    if (p.clack && sf > 0.02) { this.clack += dt * (0.6 + sf * 2.4); if (this.clack >= 1) { this.clack = 0; this.railClack(); } }
+  },
+  starter(kind) {
+    const t = this.ctx.currentTime;
+    if (!kind) return;
+    if (kind === "jet" || kind === "heli") {   // turbinen varvar upp
+      const o = this.osc("sine", 500, t), g = this.gain(0);
+      o.frequency.exponentialRampToValueAtTime(3200, t + 1.4);
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.035, t + 0.4); g.gain.setTargetAtTime(0.0001, t + 1.2, 0.25);
+      o.connect(g); this.out(g); o.start(t); o.stop(t + 2.6); this.done(o, g);
+      return;
+    }
+    if (kind === "train") { this.burst(0.7, 3500, 0.08, 0, "highpass"); return; }   // ångpust
+    const o = this.osc("sawtooth", 150, t), am = this.osc("sine", 9, t), amg = this.gain(0.5), mod = this.gain(0.5), lp = this.filt("lowpass", 900, 1), g = this.gain(0);
+    o.frequency.linearRampToValueAtTime(185, t + 0.45); am.connect(amg); amg.connect(mod.gain);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.18, t + 0.04); g.gain.setValueAtTime(0.18, t + 0.42); g.gain.linearRampToValueAtTime(0.0001, t + 0.5);
+    o.connect(mod); mod.connect(lp); lp.connect(g); this.out(g, null, 0.05);
+    o.start(t); am.start(t); o.stop(t + 0.55); am.stop(t + 0.55); this.done(o, g);
+    this.revKick = 0.45;   // varvet tar fart när motorn startar
+  },
+  crackle(R) {
+    const t = this.ctx.currentTime, n = 3 + ((Math.random() * 4) | 0);
+    for (let k = 0; k < n; k++) {
+      const tt = t + 0.05 + Math.random() * 0.45, s = this.src(this.noise, tt, 0.05), f = this.filt("bandpass", 350 + Math.random() * 600, 1.4), g = this.gain(0);
+      g.gain.setValueAtTime(0.0001, tt); g.gain.linearRampToValueAtTime(0.5 * R, tt + 0.003); g.gain.setTargetAtTime(0.0001, tt + 0.005, 0.012);
+      s.connect(f); f.connect(g); this.out(g, null, 0.12, (Math.random() - 0.5) * 0.4); this.done(s, g);
+    }
+  },
+  railClack() {
+    const t = this.ctx.currentTime;
+    for (const [d, pan] of [[0, -0.2], [0.11, 0.2]]) {
+      const o = this.osc("sine", 82, t + d), g = this.gain(0);
+      o.frequency.exponentialRampToValueAtTime(48, t + d + 0.08); g.gain.setValueAtTime(0.18, t + d); g.gain.setTargetAtTime(0.0001, t + d, 0.03);
+      o.connect(g); this.out(g, null, 0, pan); o.start(t + d); o.stop(t + d + 0.2); this.done(o, g);
+      const s = this.src(this.noise, t + d, 0.06), f = this.filt("bandpass", 1900, 2.5), sg = this.gain(0);
+      sg.gain.setValueAtTime(0.25, t + d); sg.gain.setTargetAtTime(0.0001, t + d, 0.012);
+      s.connect(f); f.connect(sg); this.out(sg, null, 0.05, pan); this.done(s, sg);
+    }
+  },
+  chuff() {   // ånglokets pust
+    const t = this.ctx.currentTime, s = this.src(this.noise, t, 0.4), bp = this.filt("bandpass", 600 + Math.random() * 250, 0.9), g = this.gain(0);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.7, t + 0.012); g.gain.setTargetAtTime(0.0001, t + 0.03, 0.07);
+    s.connect(bp); bp.connect(g); this.out(g, null, 0.15, (Math.random() - 0.5) * 0.3); this.done(s, g);
+    const b = this.src(this.brown, t, 0.3), lp = this.filt("lowpass", 220, 0.7), bg = this.gain(0);
+    bg.gain.setValueAtTime(0.4, t); bg.gain.setTargetAtTime(0.0001, t + 0.02, 0.06);
+    b.connect(lp); lp.connect(bg); this.out(bg); this.done(b, bg);
+  },
+  burner() {   // luftballongens gasbrännare
+    const t = this.ctx.currentTime, d = 2.4, s = this.src(this.pink, t, d), lp = this.filt("lowpass", 900, 0.8), g = this.gain(0), fl = this.osc("sine", 23, t), flg = this.gain(0.12);
+    fl.connect(flg); flg.connect(g.gain);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.32, t + 0.15); g.gain.setValueAtTime(0.32, t + d - 0.3); g.gain.linearRampToValueAtTime(0.0001, t + d);
+    s.connect(lp); lp.connect(g); this.out(g, null, 0.1); fl.start(t); fl.stop(t + d + 0.05); this.done(s, g);
+  },
+  rocket() {   // raketen lyfter
+    const t = this.ctx.currentTime, d = 6, s = this.src(this.brown, t, d), s2 = this.src(this.pink, t, d), lp = this.filt("lowpass", 300, 0.7), lp2 = this.filt("lowpass", 1400, 0.7), g = this.gain(0), g2 = this.gain(0.35);
+    lp.frequency.setValueAtTime(300, t); lp.frequency.linearRampToValueAtTime(900, t + 1.5);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.45, t + 0.6); g.gain.setTargetAtTime(0.0001, t + 3.2, 0.9);
+    s.connect(lp); lp.connect(g); s2.connect(lp2); lp2.connect(g2); g2.connect(g); this.out(g, null, 0.4); this.done(s, g);
+    this.crackle(1); this.crackle(0.8);
+  },
+
+  // ---------- korta ljud ----------
+  tone(f, dur, type, vol, delay, slide) {
+    const t = this.ctx.currentTime + (delay || 0); dur = Math.max(0.02, sfin(dur, 0.1)); f = Math.max(1, sfin(f, 440));
+    const o = this.osc(type || "square", f, t), lp = this.filt("lowpass", Math.min(12000, Math.max(f, slide || 0) * 6), 0.7), g = this.gain(0);
+    if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(1, sfin(slide, f)), t + dur);
+    const v = sfin(vol, 0.12) * (type === "sine" || type === "triangle" ? 1 : 0.75);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(v, t + Math.min(0.012, dur * 0.3)); g.gain.setTargetAtTime(0.0001, t + dur * 0.55, dur * 0.18);
+    o.connect(lp); lp.connect(g); this.out(g, null, 0.12); o.start(t); o.stop(t + dur * 1.6 + 0.05); this.done(o, g);
+  },
+  burst(dur, freq, vol, delay, type, q) {
+    const t = this.ctx.currentTime + (delay || 0); dur = Math.max(0.02, sfin(dur, 0.1));
+    const s = this.src(this.noise, t, dur * 1.3), f = this.filt(type || "lowpass", Math.max(20, sfin(freq, 800)), q || 0.8), g = this.gain(0);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(sfin(vol, 0.1), t + Math.min(0.008, dur * 0.2)); g.gain.setTargetAtTime(0.0001, t + 0.01, dur / 4);
+    s.connect(f); f.connect(g); this.out(g, null, 0.1, (Math.random() - 0.5) * 0.3); this.done(s, g);
+  },
+  // klockspel: stavens deltoner 1 : 2.76 : 5.40
+  bellNote(f, delay, vol, len, pos, ratios, decays) {
+    const t = this.ctx.currentTime + (delay || 0), R = ratios || [1, 2.76, 5.4], D = decays || [1, 0.45, 0.2], g = this.gain(1);
+    R.forEach((r, i) => {
+      const o = this.osc("sine", f * r, t), a = this.gain(0), L = len * D[i];
+      a.gain.setValueAtTime(0.0001, t); a.gain.linearRampToValueAtTime(vol * (i ? 0.35 / i : 1), t + 0.002); a.gain.setTargetAtTime(0.0001, t + 0.003, L / 4.6);
+      o.connect(a); a.connect(g); o.start(t); o.stop(t + L + 0.1); if (i === 0) this.done(o, g);
+    });
+    this.out(g, pos, 0.3);
+  },
+  chime() { this.bellNote(1318.5, 0, 0.11, 0.9); this.bellNote(1975.5, 0.07, 0.09, 0.8); this.bellNote(2637, 0.14, 0.05, 0.6); },
+  brass(f, delay, len, vol, pos) {
+    const t = this.ctx.currentTime + delay, g = this.gain(0), lp = this.filt("lowpass", f * 1.5, 1.2);
+    for (const det of [-6, 5]) {
+      const o = this.osc("sawtooth", f, t); o.detune.value = det;
+      if (len > 0.3) { const l = this.osc("sine", 5.5, t), lg = this.gain(f * 0.006); l.connect(lg); lg.connect(o.frequency); l.start(t + 0.15); l.stop(t + len + 0.3); }
+      o.connect(lp); o.start(t); o.stop(t + len + 0.3); if (det > 0) this.done(o, g);
+    }
+    lp.frequency.setValueAtTime(f * 1.2, t); lp.frequency.linearRampToValueAtTime(f * 6, t + 0.04); lp.frequency.setTargetAtTime(f * 3, t + 0.05, 0.08);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + 0.025); g.gain.setTargetAtTime(vol * 0.7, t + 0.03, 0.05); g.gain.setTargetAtTime(0.0001, t + len, 0.06);
+    lp.connect(g); this.out(g, pos, 0.25);
+  },
+  fanfare() { for (const [f, d, len] of [[523.3, 0, 0.13], [659.3, 0.13, 0.13], [784, 0.26, 0.13], [1046.5, 0.39, 0.6]]) this.brass(f, d, len, 0.11); },
+  pop() {
+    const t = this.ctx.currentTime, s = this.src(this.noise, t, 0.06), hp = this.filt("highpass", 900, 0.7), g = this.gain(0);
+    g.gain.setValueAtTime(0.3, t); g.gain.setTargetAtTime(0.0001, t, 0.012); s.connect(hp); hp.connect(g); this.out(g, null, 0.2); this.done(s, g);
+    const o = this.osc("sine", 900, t), og = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(180, t + 0.05); og.gain.setValueAtTime(0.18, t); og.gain.setTargetAtTime(0.0001, t, 0.015);
+    o.connect(og); this.out(og); o.start(t); o.stop(t + 0.12); this.done(o, og);
+  },
+  kick() {
+    const t = this.ctx.currentTime, o = this.osc("sine", 170, t), g = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(55, t + 0.12); g.gain.setValueAtTime(0.32, t); g.gain.setTargetAtTime(0.0001, t + 0.01, 0.04);
+    o.connect(g); this.out(g); o.start(t); o.stop(t + 0.3); this.done(o, g);
+    const p = this.osc("triangle", 520, t), pg = this.gain(0);
+    p.frequency.exponentialRampToValueAtTime(380, t + 0.05); pg.gain.setValueAtTime(0.1, t); pg.gain.setTargetAtTime(0.0001, t, 0.015);
+    p.connect(pg); this.out(pg, null, 0.15); p.start(t); p.stop(t + 0.12); this.done(p, pg);
+    const s = this.src(this.noise, t, 0.03), f = this.filt("bandpass", 2200, 1.2), sg = this.gain(0);
+    sg.gain.setValueAtTime(0.2, t); sg.gain.setTargetAtTime(0.0001, t, 0.006); s.connect(f); f.connect(sg); this.out(sg); this.done(s, sg);
+  },
+  thud() {
+    const t = this.ctx.currentTime, o = this.osc("sine", 95, t), g = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(38, t + 0.25); g.gain.setValueAtTime(0.3, t); g.gain.setTargetAtTime(0.0001, t + 0.02, 0.07);
+    o.connect(g); this.out(g); o.start(t); o.stop(t + 0.5); this.done(o, g);
+    const s = this.src(this.brown, t, 0.3), f = this.filt("lowpass", 500, 0.7), sg = this.gain(0);
+    sg.gain.setValueAtTime(0.15, t); sg.gain.setTargetAtTime(0.0001, t + 0.01, 0.06); s.connect(f); f.connect(sg); this.out(sg, null, 0.1); this.done(s, sg);
+    for (const [fr, q, d] of [[1180, 9, 0.18], [2350, 11, 0.12], [3720, 12, 0.08]]) {   // plåtklang
+      const n = this.src(this.noise, t, d * 2), b = this.filt("bandpass", fr * (0.9 + Math.random() * 0.2), q), bg = this.gain(0);
+      bg.gain.setValueAtTime(0.8, t); bg.gain.setTargetAtTime(0.0001, t + 0.005, d / 3); n.connect(b); b.connect(bg); this.out(bg, null, 0.2); this.done(n, bg);
+    }
+  },
+  splash(pos) {
+    const t = this.ctx.currentTime, s = this.src(this.noise, t, 0.9), f = this.filt("bandpass", 2600, 0.8), g = this.gain(0);
+    f.frequency.setValueAtTime(2600, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.6);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.5, t + 0.02); g.gain.setTargetAtTime(0.0001, t + 0.05, 0.16);
+    s.connect(f); f.connect(g); this.out(g, pos, 0.2); this.done(s, g);
+    for (let k = 0; k < 9; k++) this.drop(t + 0.08 + Math.random() * 0.6, 0.08, pos);
+  },
+  drop(t, vol, pos, pan) {   // vattendroppe: kort stigande "plipp"
+    const o = this.osc("sine", 900 + Math.random() * 1600, t), g = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(2400 + Math.random() * 1800, t + 0.03);
+    g.gain.setValueAtTime(vol, t); g.gain.setTargetAtTime(0.0001, t, 0.012);
+    o.connect(g); this.out(g, pos, 0.05, pan); o.start(t); o.stop(t + 0.08); this.done(o, g);
+  },
+  step(snow) {
+    const t = this.ctx.currentTime, pan = (this.stepPhase = 1 - this.stepPhase) ? 0.12 : -0.12;
+    if (snow) {   // knarr i snön
+      for (let k = 0; k < 4; k++) {
+        const tt = t + k * 0.018 + Math.random() * 0.01, s = this.src(this.noise, tt, 0.04), f = this.filt("highpass", 1800 + Math.random() * 1500, 0.8), g = this.gain(0);
+        g.gain.setValueAtTime(0.12 * (1 - k * 0.15), tt); g.gain.setTargetAtTime(0.0001, tt, 0.008); s.connect(f); f.connect(g); this.out(g, null, 0, pan); this.done(s, g);
+      }
+      return;
+    }
+    const s = this.src(this.pink, t, 0.08), f = this.filt("lowpass", 700 + Math.random() * 500, 0.9), g = this.gain(0);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.12, t + 0.004); g.gain.setTargetAtTime(0.0001, t + 0.01, 0.02);
+    s.connect(f); f.connect(g); this.out(g, null, 0, pan); this.done(s, g);
+    const o = this.osc("sine", 75 + Math.random() * 20, t), og = this.gain(0);
+    og.gain.setValueAtTime(0.06, t); og.gain.setTargetAtTime(0.0001, t, 0.02); o.connect(og); this.out(og, null, 0, pan); o.start(t); o.stop(t + 0.1); this.done(o, og);
+  },
+
+  // ---------- djur ----------
+  woof(delay, k, pos) {
+    const t = this.ctx.currentTime + delay, o = this.osc("sawtooth", 380 * k, t), g = this.gain(0), sh = this.ctx.createWaveShaper();
+    o.frequency.linearRampToValueAtTime(520 * k, t + 0.03); o.frequency.exponentialRampToValueAtTime(260 * k, t + 0.16);
+    sh.curve = this.clip;
+    const f1 = this.filt("bandpass", 700, 3), f2 = this.filt("bandpass", 1500, 4), mix = this.gain(1), n = this.src(this.noise, t, 0.2), nf = this.filt("bandpass", 1100, 1.5), ng = this.gain(0.35);
+    o.connect(sh); sh.connect(f1); sh.connect(f2); n.connect(nf); nf.connect(ng); f1.connect(mix); f2.connect(mix); ng.connect(mix); mix.connect(g);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.4, t + 0.012); g.gain.setTargetAtTime(0.0001, t + 0.07, 0.035);
+    this.out(g, pos, 0.15); o.start(t); o.stop(t + 0.3); this.done(o, g);
+  },
+  bark(pos) { this.woof(0, 1, pos); this.woof(0.24, 0.92, pos); },
+  moo(pos) {
+    const t = this.ctx.currentTime, d = 1.35, mix = this.gain(1), g = this.gain(0);
+    const lp = this.filt("lowpass", 350, 1), f1 = this.filt("bandpass", 300, 2.5), f2 = this.filt("bandpass", 720, 4);
+    for (const det of [0, 9]) {
+      const o = this.osc("sawtooth", 96, t); o.detune.value = det;
+      o.frequency.linearRampToValueAtTime(122, t + 0.32); o.frequency.linearRampToValueAtTime(112, t + 0.9); o.frequency.linearRampToValueAtTime(88, t + d);
+      o.connect(lp); o.start(t); o.stop(t + d + 0.3); if (det) this.done(o, g);
+    }
+    lp.frequency.setValueAtTime(350, t); lp.frequency.linearRampToValueAtTime(1400, t + 0.3); lp.frequency.setValueAtTime(1400, t + d - 0.35); lp.frequency.linearRampToValueAtTime(450, t + d);   // "mmmoooo"
+    lp.connect(f1); lp.connect(f2); lp.connect(mix); f1.connect(mix); f2.connect(mix);
+    const n = this.src(this.pink, t, d), nf = this.filt("bandpass", 900, 1), ng = this.gain(0.08); n.connect(nf); nf.connect(ng); ng.connect(mix);
+    mix.connect(g);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.15, t + 0.15); g.gain.setValueAtTime(0.15, t + d - 0.3); g.gain.linearRampToValueAtTime(0.0001, t + d + 0.05);
+    this.out(g, pos, 0.2);
+  },
+  meow(pos) {
+    const t = this.ctx.currentTime, d = 0.78, mix = this.gain(1), g = this.gain(0);
+    const lp = this.filt("lowpass", 600, 0.8), f1 = this.filt("bandpass", 500, 4), f2 = this.filt("bandpass", 2200, 6);
+    for (const type of ["sawtooth", "triangle"]) {
+      const o = this.osc(type, 480, t);
+      o.frequency.linearRampToValueAtTime(780, t + 0.16); o.frequency.linearRampToValueAtTime(700, t + 0.38); o.frequency.exponentialRampToValueAtTime(430, t + d);
+      o.connect(lp); o.start(t); o.stop(t + d + 0.1); if (type === "triangle") this.done(o, g);
+    }
+    lp.frequency.setValueAtTime(600, t); lp.frequency.linearRampToValueAtTime(3000, t + 0.12); lp.frequency.linearRampToValueAtTime(1500, t + d);   // "m" i början
+    f1.frequency.setValueAtTime(500, t); f1.frequency.linearRampToValueAtTime(950, t + 0.16); f1.frequency.linearRampToValueAtTime(700, t + 0.4); f1.frequency.linearRampToValueAtTime(450, t + d);
+    f2.frequency.setValueAtTime(2200, t); f2.frequency.linearRampToValueAtTime(1800, t + 0.2); f2.frequency.linearRampToValueAtTime(1000, t + d);
+    lp.connect(f1); lp.connect(f2); f1.connect(mix); f2.connect(mix); mix.connect(g);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.15, t + 0.06); g.gain.setValueAtTime(0.15, t + d - 0.2); g.gain.linearRampToValueAtTime(0.0001, t + d);
+    this.out(g, pos, 0.15);
+  },
+  quack1(delay, pos) {
+    const t = this.ctx.currentTime + delay, d = 0.14, o = this.osc("sawtooth", 280, t), g = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(210, t + d);
+    const am = this.osc("sine", 55, t), amg = this.gain(0.4), mod = this.gain(0.6); am.connect(amg); amg.connect(mod.gain);   // raspig
+    const f1 = this.filt("bandpass", 1150, 6), f2 = this.filt("bandpass", 2500, 7), mix = this.gain(1);
+    o.connect(mod); mod.connect(f1); mod.connect(f2); f1.connect(mix); f2.connect(mix); mix.connect(g);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.9, t + 0.015); g.gain.setTargetAtTime(0.0001, t + d * 0.6, d * 0.25);
+    this.out(g, pos, 0.1); o.start(t); am.start(t); o.stop(t + d + 0.15); am.stop(t + d + 0.15); this.done(o, g);
+  },
+  quack(pos) { const n = 2 + ((Math.random() * 2) | 0); for (let k = 0; k < n; k++) this.quack1(k * 0.2, pos); },
+
+  // ---------- fåglar och syrsor ----------
+  bird(lx, lz) {
+    const a = Math.random() * 6.283, r = 12 + Math.random() * 35, pos = { x: lx + Math.cos(a) * r, y: 6 + Math.random() * 6, z: lz + Math.sin(a) * r };
+    const t = this.ctx.currentTime, g = this.gain(1);
+    this.out(g, pos, 0.25);
+    const note = (t0, f0, f1, d, v, type) => {
+      const o = this.osc(type || "sine", f0, t0), ng = this.gain(0);
+      o.frequency.exponentialRampToValueAtTime(f1, t0 + d);
+      ng.gain.setValueAtTime(0.0001, t0); ng.gain.linearRampToValueAtTime(v * 2.8, t0 + Math.min(0.012, d * 0.3)); ng.gain.setTargetAtTime(0.0001, t0 + d * 0.6, d * 0.2);
+      o.connect(ng); ng.connect(g); o.start(t0); o.stop(t0 + d + 0.08); return o;
+    };
+    const kind = Math.random();
+    let last;
+    if (kind < 0.3) {   // talgoxe: "ti-tyy ti-tyy"
+      const n = 2 + ((Math.random() * 3) | 0);
+      for (let k = 0; k < n; k++) { note(t + k * 0.36, 5600, 5300, 0.09, 0.05); last = note(t + k * 0.36 + 0.13, 3900, 3700, 0.14, 0.05); }
+    } else if (kind < 0.6) {   // koltrast: mjuk melodisk vissling
+      let tt = t; const n = 3 + ((Math.random() * 4) | 0);
+      for (let k = 0; k < n; k++) { const f = 1700 + Math.random() * 1400, d = 0.1 + Math.random() * 0.18; last = note(tt, f, f * (0.85 + Math.random() * 0.35), d, 0.06); tt += d + 0.03 + Math.random() * 0.06; }
+    } else if (kind < 0.85) {   // sparv: korta kvitter
+      const n = 2 + ((Math.random() * 4) | 0);
+      for (let k = 0; k < n; k++) last = note(t + k * (0.11 + Math.random() * 0.05), 4800 + Math.random() * 900, 3300, 0.05, 0.045, "triangle");
+    } else {   // bofink: fallande drill med en snirkel på slutet
+      let tt = t;
+      for (let k = 0; k < 9; k++) { const f = 5200 - k * 220; note(tt, f, f * 0.8, 0.045, 0.04); tt += 0.075 - k * 0.003; }
+      last = note(tt + 0.05, 3000, 4600, 0.16, 0.05);
+    }
+    this.done(last, g);
+  },
+  cricket(lx, lz) {
+    const a = Math.random() * 6.283, r = 6 + Math.random() * 25, pos = { x: lx + Math.cos(a) * r, y: 0.3, z: lz + Math.sin(a) * r };
+    const t = this.ctx.currentTime, o = this.osc("sine", 4300 + Math.random() * 700, t), g = this.gain(0);
+    for (let k = 0; k < 3; k++) { const s = t + k * 0.045; g.gain.setValueAtTime(0.0001, s); g.gain.linearRampToValueAtTime(0.06, s + 0.006); g.gain.linearRampToValueAtTime(0.0001, s + 0.03); }
+    o.connect(g); this.out(g, pos, 0.1); o.start(t); o.stop(t + 0.2); this.done(o, g);
+  },
+
+  // ---------- klockor, visslor, tutor och sirener ----------
+  bell(arg) {
+    let pos = null, vol = 0.18;
+    if (typeof arg === "number" && isFinite(arg)) vol *= clamp(30 / Math.max(arg, 30), 0.15, 1);
+    else if (arg && isFinite(arg.x)) pos = arg;
+    this.bellNote(1250, 0, vol, 0.55, pos, [1, 2.03, 2.96, 4.1], [1, 0.55, 0.4, 0.25]);
+  },
+  toot(delay, len, pos) {   // ångvissla med tre pipor
+    const t = this.ctx.currentTime + delay, g = this.gain(0), mix = this.gain(1);
+    let first = null;
+    for (const f of [466.2, 587.3, 698.5]) {
+      const o = this.osc("triangle", f * 0.97, t), og = this.gain(0.33);
+      o.frequency.linearRampToValueAtTime(f, t + 0.09); o.frequency.setValueAtTime(f, t + len - 0.1); o.frequency.linearRampToValueAtTime(f * 0.985, t + len);
+      o.connect(og); og.connect(mix); o.start(t); o.stop(t + len + 0.3); first = first || o;
+      const n = this.src(this.noise, t, len + 0.3), bp = this.filt("bandpass", f, 18), ng = this.gain(0.9); n.connect(bp); bp.connect(ng); ng.connect(mix);
+    }
+    const h = this.src(this.noise, t, len + 0.3), hp = this.filt("highpass", 3000, 0.7), hg = this.gain(0.05); h.connect(hp); hp.connect(hg); hg.connect(mix);
+    mix.connect(g);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.34, t + 0.06); g.gain.setValueAtTime(0.34, t + len); g.gain.setTargetAtTime(0.0001, t + len, 0.06);
+    this.out(g, pos, 0.35); this.done(first, g);
+  },
+  whistle(pos) { this.toot(0, 0.95, pos); this.toot(1.1, 0.38, pos); },
+  horn(fs, len, vol, pos, delay, o) {
+    o = o || {};
+    const t = this.ctx.currentTime + (delay || 0), mix = this.gain(1 / fs.length), g = this.gain(0), sh = this.ctx.createWaveShaper(), bp = this.filt("bandpass", o.res || 1800, o.q || 0.9), lp = this.filt("lowpass", o.lp || 4200, 0.7);
+    sh.curve = this.clip;
+    let first = null;
+    for (const f of fs) {
+      const x = this.osc(o.wave || "sawtooth", f * (o.bend ? 0.94 : 1), t);
+      if (o.bend) x.frequency.exponentialRampToValueAtTime(f, t + o.bend);
+      x.connect(mix); x.start(t); x.stop(t + len + 0.25); first = first || x;
+    }
+    mix.connect(sh); sh.connect(lp); sh.connect(bp); lp.connect(g); bp.connect(g);
+    const a = o.att || 0.012;
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(vol, t + a); g.gain.setValueAtTime(vol, t + Math.max(a, len)); g.gain.setTargetAtTime(0.0001, t + Math.max(a, len), 0.03);
+    this.out(g, pos, o.rev || 0.18); this.done(first, g);
+  },
+  honkSmall(pos) { this.horn([415, 510], 0.13, 0.125, pos, 0); this.horn([415, 510], 0.13, 0.125, pos, 0.19); },
+  whoosh(kind) {   // flyguppvisning: dån som sveper förbi från vänster till höger
+    const c = this.ctx, t = c.currentTime, d = 1.4, s = this.src(this.pink, t, d), bp = this.filt("bandpass", 450, 0.9), g = this.gain(0);
+    bp.frequency.setValueAtTime(450, t); bp.frequency.exponentialRampToValueAtTime(2400, t + d * 0.45); bp.frequency.exponentialRampToValueAtTime(600, t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(1.4, t + d * 0.45); g.gain.linearRampToValueAtTime(0.0001, t + d);
+    s.connect(bp); bp.connect(g);
+    let o = g;
+    if (c.createStereoPanner) { const sp = c.createStereoPanner(); sp.pan.setValueAtTime(-0.8, t); sp.pan.linearRampToValueAtTime(0.8, t + d); g.connect(sp); o = sp; }
+    o.connect(this.bus); const rs = this.gain(0.25); g.connect(rs); rs.connect(this.verbIn); this.done(s, o);
+    if (kind === "jet" || kind === "jumbo") {
+      const w = this.osc("sine", 1800, t), wg = this.gain(0);
+      w.frequency.exponentialRampToValueAtTime(3600, t + d * 0.45); w.frequency.exponentialRampToValueAtTime(1500, t + d);
+      wg.gain.setValueAtTime(0.0001, t); wg.gain.linearRampToValueAtTime(0.08, t + d * 0.45); wg.gain.linearRampToValueAtTime(0.0001, t + d);
+      w.connect(wg); wg.connect(o === g ? this.bus : o); w.start(t); w.stop(t + d + 0.05);
+    }
+  },
+  honk(kind) {
+    switch (kind) {
+      case "sport": case "race": this.horn([523, 659], 0.16, 0.16, null, 0, { res: 2400 }); this.horn([523, 659], 0.2, 0.16, null, 0.22, { res: 2400 }); break;
+      case "monster": this.horn([146.8, 185, 220], 0.85, 0.17, null, 0, { att: 0.05, res: 900, lp: 2600, bend: 0.08, rev: 0.3 }); break;
+      case "bus": case "tow": this.horn([233, 294, 349], 0.6, 0.17, null, 0, { att: 0.04, res: 1100, lp: 3000, bend: 0.06, rev: 0.25 }); break;
+      case "tractor": this.horn([330, 392], 0.3, 0.11, null, 0, { res: 1500 }); break;
+      case "excavator": for (let k = 0; k < 3; k++) this.horn([1000], 0.17, 0.1, null, k * 0.34, { wave: "square", res: 1000, q: 2, lp: 3000, rev: 0.1 }); break;
+      case "boat": this.horn([110, 164.8], 1.4, 0.2, null, 0, { att: 0.08, res: 500, q: 0.7, lp: 900, bend: 0.12, rev: 0.5 }); break;
+      case "train": this.whistle(); break;
+      case "heli": case "plane": case "jet": case "jumbo": this.whoosh(kind); break;
+      case "rocket": this.tone(660, 0.12, "sine", 0.1); this.tone(990, 0.16, "sine", 0.1, 0.12); this.tone(1320, 0.2, "sine", 0.08, 0.26); break;
+      case "icecream": this.jingle(); break;
+      default: this.horn([415, 510], 0.34, 0.16, null, 0, { bend: 0.02 });
+    }
+  },
+  // en sirenperiod; spelet anropar igen när den är slut (polis 1,0 s, övriga 0,9 s)
+  siren(kind) {
+    const c = this.ctx, t = c.currentTime, len = kind === "police" ? 1.0 : 0.9;
+    const o = this.osc(this.waves.siren, 640, t), g = this.gain(0), bp = this.filt("bandpass", kind === "fire" ? 900 : 1500, 0.7), sh = c.createWaveShaper(), F = o.frequency, sv = kind === "fire" ? 0.5 : 0.38;
+    sh.curve = this.clip;
+    if (kind === "police") { F.setValueAtTime(640, t); F.exponentialRampToValueAtTime(1420, t + 0.52); F.exponentialRampToValueAtTime(640, t + len); }
+    else if (kind === "fire") { F.setValueAtTime(440, t); F.setValueAtTime(587, t + len / 2); }   // tvåtonshorn
+    else for (let k = 0; k < 3; k++) { const a = t + (k * len) / 3; F.setValueAtTime(700, a); F.exponentialRampToValueAtTime(1500, a + len / 6); F.exponentialRampToValueAtTime(700, a + len / 3); }   // snabb yelp
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(sv, t + 0.02); g.gain.setValueAtTime(sv, t + len - 0.01); g.gain.linearRampToValueAtTime(0.0001, t + len + 0.03);
+    o.connect(sh); sh.connect(bp); bp.connect(g); this.out(g, null, 0.2); o.start(t); o.stop(t + len + 0.06); this.done(o, g);
+  },
+
+  // ---------- musik och händelser ----------
+  cheer() {
+    const t = this.ctx.currentTime, s = this.ctx.createBufferSource(), hp = this.filt("highpass", 700, 0.7), lp = this.filt("lowpass", 6000, 0.7), g = this.gain(0.5);
+    s.buffer = this.applause; s.playbackRate.value = 0.94 + Math.random() * 0.12;
+    s.connect(hp); hp.connect(lp); lp.connect(g); this.out(g, null, 0.25); s.start(t); this.done(s, g);
+    this.fanfare();
+  },
+  thunder() {
+    const t = this.ctx.currentTime, pan = Math.random() * 1.4 - 0.7, d = 3.8 + Math.random() * 1.5;
+    const k = this.src(this.noise, t, 0.2), kh = this.filt("highpass", 1200, 0.7), kg = this.gain(0);   // knallen
+    kg.gain.setValueAtTime(0.0001, t); kg.gain.linearRampToValueAtTime(0.3, t + 0.01); kg.gain.setTargetAtTime(0.0001, t + 0.02, 0.05);
+    k.connect(kh); kh.connect(kg); this.out(kg, null, 0.6, pan); this.done(k, kg);
+    const n = 24, cv = new Float32Array(n);   // mullret: ojämnt och avtagande
+    for (let i = 0; i < n; i++) { const x = i / (n - 1); cv[i] = (0.25 + 0.75 * Math.random()) * Math.pow(1 - x, 1.6) * Math.min(1, x * 8); }
+    const s = this.src(this.brown, t, d), lp = this.filt("lowpass", 180, 0.8), g = this.gain(0), vg = this.gain(1.8);
+    g.gain.setValueCurveAtTime(cv, t + 0.03, d); s.connect(lp); lp.connect(g); g.connect(vg); this.out(vg, null, 0.5, pan); this.done(s, vg);
+    const s2 = this.src(this.pink, t, d), lp2 = this.filt("lowpass", 700, 0.7), g2 = this.gain(0), cv2 = cv.map((v) => v * 0.15);
+    g2.gain.setValueCurveAtTime(cv2, t + 0.03, d); s2.connect(lp2); lp2.connect(g2); this.out(g2, null, 0.5, pan); this.done(s2, g2);
+  },
+  bubble(t) {
+    const f = 300 + Math.random() * 500, o = this.osc("sine", f, t), g = this.gain(0);
+    o.frequency.exponentialRampToValueAtTime(f * 1.8, t + 0.05);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.006); g.gain.setTargetAtTime(0.0001, t + 0.01, 0.02);
+    o.connect(g); this.out(g); o.start(t); o.stop(t + 0.12); this.done(o, g);
+  },
+  refuel() {   // pumpen surrar, bensinen bubblar, handtaget klickar
+    const t = this.ctx.currentTime, d = 2.4, o = this.osc("sawtooth", 98, t), lp = this.filt("lowpass", 380, 1), g = this.gain(0);
+    o.frequency.linearRampToValueAtTime(104, t + d);
+    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.08, t + 0.15); g.gain.setValueAtTime(0.08, t + d - 0.15); g.gain.linearRampToValueAtTime(0.0001, t + d);
+    o.connect(lp); lp.connect(g); this.out(g, null, 0.05); o.start(t); o.stop(t + d + 0.05); this.done(o, g);
+    for (let k = 0; k < 16; k++) this.bubble(t + 0.2 + Math.random() * (d - 0.4));
+    this.burst(0.03, 3000, 0.12, d, "bandpass", 3);
+  },
+  // glassbilen spelar "Blinka lilla stjärna" (fri, gammal melodi) på speldosa
+  jingle() {
+    const N = [523.3, 523.3, 784, 784, 880, 880, 784, 698.5, 698.5, 659.3, 659.3, 587.3, 587.3, 523.3];
+    let at = 0;
+    N.forEach((f, i) => { this.bellNote(f, at, 0.13, 0.7, null, [1, 3.01, 5.2], [1, 0.25, 0.12]); this.bellNote(f * 2, at, 0.03, 0.4, null, [1], [1]); at += i % 7 === 6 ? 0.42 : 0.21; });
+  },
+
+  // ---------- miljö: vind, regn, stad, vatten, fåglar ----------
+  buildAmbient() {
+    const c = this.ctx, a = {};
+    const stereo = (buf, rate) => {
+      const m = c.createChannelMerger(2);
+      for (let ch = 0; ch < 2; ch++) { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; if (rate) s.playbackRate.value = rate; s.connect(m, 0, ch); s.start(0, ch * buf.duration * 0.43); }
+      return m;
+    };
+    const chain = (input, nodes, g) => { let x = input; for (const n of nodes) { x.connect(n); x = n; } x.connect(g); g.connect(this.bus); return g; };
+    a.wbp = this.filt("bandpass", 500, 0.6);
+    a.wg = chain(stereo(this.pink, 0.6), [a.wbp, this.filt("lowpass", 1500, 0.7)], this.gain(0));
+    a.rg = chain(stereo(this.noise), [this.filt("highpass", 800, 0.6), this.filt("lowpass", 7000, 0.6)], this.gain(0));
+    a.r2g = chain(stereo(this.brown), [this.filt("lowpass", 450, 0.7)], this.gain(0));
+    a.cg = chain(stereo(this.brown, 0.8), [this.filt("bandpass", 170, 0.5), this.filt("lowpass", 700, 0.7)], this.gain(0));
+    a.wag = chain(stereo(this.pink, 0.7), [this.filt("bandpass", 520, 0.9)], this.gain(0));
+    this.amb = a;
   },
   updateAmbient(dt, alt) {
-    if (!this.amb) return;
-    const t = this.ctx.currentTime;
-    this.amb.rg.gain.setTargetAtTime(ENV.rain * 0.09, t, 0.3);
-    this.amb.wg.gain.setTargetAtTime(clamp(alt / 80, 0, 1) * 0.07 + ENV.snowFall * 0.02, t, 0.3);
+    const c = this.ctx, t = c.currentTime, a = this.amb;
+    dt = clamp(sfin(dt, 0.016), 0, 0.1); alt = Math.max(0, sfin(alt, 0));
+    // lyssnaren sitter i kameran
+    const m = camera.matrixWorld.elements, lx = m[12], ly = m[13], lz = m[14], L = c.listener;
+    this.lx = lx; this.lz = lz;
+    if (L.positionX) {
+      L.positionX.setTargetAtTime(lx, t, 0.02); L.positionY.setTargetAtTime(ly, t, 0.02); L.positionZ.setTargetAtTime(lz, t, 0.02);
+      L.forwardX.setTargetAtTime(-m[8], t, 0.02); L.forwardY.setTargetAtTime(-m[9], t, 0.02); L.forwardZ.setTargetAtTime(-m[10], t, 0.02);
+      L.upX.setTargetAtTime(m[4], t, 0.02); L.upY.setTargetAtTime(m[5], t, 0.02); L.upZ.setTargetAtTime(m[6], t, 0.02);
+    } else { L.setPosition(lx, ly, lz); L.setOrientation(-m[8], -m[9], -m[10], m[4], m[5], m[6]); }
+    const rain = clamp(sfin(ENV.rain), 0, 1), snow = clamp(sfin(ENV.snowFall), 0, 1), night = clamp(sfin(ENV.night), 0, 1);
+    a.rg.gain.setTargetAtTime(rain * 0.2, t, 0.4); a.r2g.gain.setTargetAtTime(rain * 0.12, t, 0.4);
+    this.gustT -= dt;
+    if (this.gustT <= 0) { this.gustT = 0.8 + Math.random() * 2.2; this.gust = Math.random(); a.wbp.frequency.setTargetAtTime(280 + this.gust * 600 + Math.min(alt, 200) * 4, t, 0.8); }
+    a.wg.gain.setTargetAtTime(0.036 + 0.09 * this.gust * (0.3 + snow) + clamp(alt / 80, 0, 1) * 0.27 + clamp(sfin(ENV.storm), 0, 1) * 0.15, t, 0.6);
+    let city = 0;
+    if (this.city) { const k = this.city, dx = Math.max(k.x0 - lx, 0, lx - k.x1), dz = Math.max(k.z0 - lz, 0, lz - k.z1); city = 1 - clamp(Math.hypot(dx, dz) / 140, 0, 1); }
+    a.cg.gain.setTargetAtTime(city * (0.09 - 0.045 * night) * (1 - clamp(alt / 60, 0, 1)), t, 0.8);
+    let dw = 1e9;
+    if (typeof LAKE !== "undefined") dw = Math.max(0, Math.hypot(lx - LAKE.x, lz - LAKE.z) - LAKE.r);
+    if (typeof BAY !== "undefined") { const dx = Math.max(BAY.x0 - lx, 0, lx - BAY.x1), dz = Math.max(BAY.z0 - lz, 0, lz - BAY.z1); dw = Math.min(dw, Math.hypot(dx, dz)); }
+    this.lap += dt * 0.7;
+    a.wag.gain.setTargetAtTime((1 - clamp(dw / 45, 0, 1)) * 0.12 * (0.6 + 0.4 * Math.sin(this.lap * 2.1) * Math.sin(this.lap * 0.73)), t, 0.3);
+    if (!this.on) return;
     this.nextChirp -= dt;
-    if (this.nextChirp <= 0) {
-      this.nextChirp = 1.5 + Math.random() * 4;
-      if (ENV.rain > 0.4 || alt > 30) return;
-      if (ENV.night < 0.5) { const f = 2600 + Math.random() * 1600; for (let k = 0; k < 2 + (Math.random() * 3 | 0); k++) this.tone(f + k * 120, 0.07, "sine", 0.025, k * 0.11, f + 700); }
-      else for (let k = 0; k < 4; k++) this.tone(4300, 0.03, "square", 0.008, k * 0.06);
-    }
+    if (this.nextChirp <= 0) { this.nextChirp = 0.7 + Math.random() * 2.6 + city * 3; if (rain < 0.4 && snow < 0.5 && alt < 30 && night < 0.5) this.bird(lx, lz); }
+    if (night > 0.5 && rain < 0.4 && snow < 0.3 && alt < 20) { this.nextCricket -= dt; if (this.nextCricket <= 0) { this.nextCricket = 0.25 + Math.random() * 0.9; this.cricket(lx, lz); } }
+    if (rain > 0.25) { this.nextDrop -= dt; if (this.nextDrop <= 0) { this.nextDrop = 0.05 + (Math.random() * 0.25) / rain; this.drop(t + Math.random() * 0.05, 0.012 + Math.random() * 0.02, null, Math.random() * 1.6 - 0.8); } }
   }
 };
+// Skyddsnät: ett fel i ljudet får aldrig stoppa spelet. Utan ljud på görs inget onödigt arbete.
+(function () {
+  const always = { setEngine: 1, updateEngine: 1, updateAmbient: 1 };
+  for (const k of ["tone", "burst", "chime", "fanfare", "pop", "kick", "thud", "splash", "step", "bark", "moo", "meow", "quack", "bell", "whistle", "honkSmall", "cheer", "thunder", "refuel", "jingle", "honk", "siren", "setEngine", "updateEngine", "updateAmbient", "starter", "chuff", "burner", "rocket"]) {
+    const f = SND[k];
+    SND[k] = function () {
+      if (!this.ready || (!this.on && !always[k])) return;
+      try { return f.apply(this, arguments); } catch (e) { if (!this.errShown) { this.errShown = true; console.error("[Soliga Staden] ljudfel i " + k + ":", e); } }
+    };
+  }
+})();
 
 // ======================================================================
 // PARTIKLAR (två punktmoln: vanliga och lysande)
@@ -7572,7 +8066,7 @@ function boardVehicle(v){
   const engines={sport:"sport",race:"race",monster:"monster",tractor:"tractor",excavator:"tractor",bus:"truck",tow:"truck",fire:"truck"};
   const engine=v.kind==="car"?(engines[v.horn]||"car"):v.kind==="plane"?(v.horn==="plane"?"plane":"jet"):v.kind==="balloon"||v.kind==="rocket"?null:v.kind;
   SND.setEngine(engine);
-  SND.tone(180,.15,"square",.06);SND.tone(120,.2,"square",.05,.12);
+  SND.starter(engine);
 }
 function doAction() {
   if (!G.started) return;
@@ -7966,11 +8460,11 @@ function doHorn() {
   if (!G.started) return;
   const near = G.mode === "walk" ? PLAYER.g.position : G.ride.root.position;
   for (const P of PEOPLE) if (!P.busy && Math.hypot(P.g.position.x - near.x, P.g.position.z - near.z) < 25) P.wave = 1.6;
-  for (const c of COWS) if (Math.hypot(c.g.position.x - near.x, c.g.position.z - near.z) < 30 && c.mooT <= 0) { c.mooT = 6; SND.moo(); break; }
+  for (const c of COWS) if (Math.hypot(c.g.position.x - near.x, c.g.position.z - near.z) < 30 && c.mooT <= 0) { c.mooT = 6; SND.moo(c.g.position); break; }
   if (G.mode === "walk") {
     SND.bark(); DOG.hop = 0.45;
     if (Math.hypot(BALL.p.x - near.x, BALL.p.z - near.z) < 28) { DOG.fetch = 6; setHint("🐕 Apportera! Hunden springer efter bollen!", 2.2); }
-    for (const d of DUCKS) if (Math.hypot(d.g.position.x - near.x, d.g.position.z - near.z) < 20) { SND.quack(); break; }
+    for (const d of DUCKS) if (Math.hypot(d.g.position.x - near.x, d.g.position.z - near.z) < 20) { SND.quack(d.g.position); break; }
     return;
   }
   const v = G.ride;
@@ -7996,7 +8490,7 @@ function doHorn() {
         setHint("🚧 Bra grävt i sandhögen! +3 stjärnor ⭐", 3);
       } else setHint("Gräver med skopan! Kör till sandhögen på Byggplatsen 🚧", 2.5);
       break;
-    case "balloon": v.burn = 2.5; SND.burst(0.55, 380, 0.14); setHint("Brännaren på! Upp mot skyn 🔥🎈", 2); break;
+    case "balloon": v.burn = 2.5; SND.burner(); setHint("Brännaren på! Upp mot skyn 🔥🎈", 2); break;
     case "plane": case "jet": case "jumbo": if (v.alt - v.y > 3) { v.smoke = 5; setHint("Flyguppvisning! 💨", 2); } SND.honk(v.horn); break;
     default: SND.honk(v.horn);
   }
@@ -8131,7 +8625,7 @@ const MISSIONS = {
     const m = { kind: "cat", need: "brandbilen", target: V3(tx, 0, tz), text: "🐱 En katt sitter fast i ett träd! Hämta brandbilen!", cat: g, meow: 2, state: 0 };
     m.update = (dt) => {
       m.meow -= dt;
-      if (m.meow <= 0) { m.meow = 3 + mr() * 2; if (Math.hypot(camera.position.x - tx, camera.position.z - tz) < 70) SND.meow(); }
+      if (m.meow <= 0) { m.meow = 3 + mr() * 2; if (Math.hypot(camera.position.x - tx, camera.position.z - tz) < 70) SND.meow({ x: tx, y: 4, z: tz }); }
       const v = G.ride;
       if (m.state === 0 && v && v.name === "brandbilen" && Math.hypot(v.root.position.x - tx, v.root.position.z - tz) < 13 && (v.spray > 0 || v.siren > 10)) { m.state = 1; m.t = 0; setHint("Stegen åker upp... katten klättrar ner! 🪜", 2.5); }
       if (m.state === 1) {
@@ -8139,7 +8633,7 @@ const MISSIONS = {
         const k = clamp(m.t / 2.2, 0, 1);
         g.position.y = 3.55 * (1 - k) + Math.sin(k * Math.PI) * 1.0;
         g.position.x = tx + 2.15 + k * 2.6;
-        if (k >= 1) { m.state = 2; m.t = 1.5; SND.meow(); sparkle(g.position.x, 1, g.position.z, 12, 0.1); }
+        if (k >= 1) { m.state = 2; m.t = 1.5; SND.meow(g.position); sparkle(g.position.x, 1, g.position.z, 12, 0.1); }
       }
       if (m.state === 2) { m.t -= dt; if (m.t <= 0) { m.done = true; m.reward = 5; m.msg = "Katten är räddad! Mjau, tack! 🐱❤️"; } }
     };
@@ -8728,7 +9222,7 @@ function updateCrossingsFx(dt, t, me) {
   const blink = Math.sin(t * 7) > 0;
   SIGNAL_MATS.xA.emissiveIntensity = on && blink ? 4 : 0.05;
   SIGNAL_MATS.xB.emissiveIntensity = on && !blink ? 4 : 0.05;
-  if (on && best < 75) { bellT -= dt; if (bellT <= 0) { bellT = 0.55; SND.bell(); } }
+  if (on && best < 75) { bellT -= dt; if (bellT <= 0) { bellT = 0.55; SND.bell(best); } }
 }
 function updateSignals(t) {
   for (const ax of ["ew", "ns"]) {
@@ -9500,7 +9994,7 @@ function update(dt) {
   if (v && v.kind === "train") {
     PLAYER.g.position.copy(TRAIN.cars[0].position);
     TRAIN.chuff = (TRAIN.chuff || 0) + Math.abs(TRAIN.speed) * dt;
-    if (TRAIN.chuff > 2.4) { TRAIN.chuff = 0; SND.burst(0.12, 700, 0.12); }
+    if (TRAIN.chuff > 2.4) { TRAIN.chuff = 0; SND.chuff(); }
   }
   // ångpuffar
   if (Math.abs(TRAIN.speed) > 1 && mr() < 0.35 + Math.abs(TRAIN.speed) * 0.02) {

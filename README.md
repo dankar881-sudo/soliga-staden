@@ -24,7 +24,7 @@ Starta sedan **Soliga Staden** från appikonen. Hela spelvärlden och fordonspar
 
 ## Uppdatera en publicerad version
 
-Byt ut de ändrade filerna i samma repo. Ändra också versionsnumret i `const cacheName = prefix + '1';` i `sw.js`, exempelvis till `'2'`, och spara ändringarna tillsammans. Då hämtar spelet nästa version när spelaren är online. En öppen spelomgång kan avslutas i lugn och ro. Stäng alla öppna fönster med spelet och öppna det igen för att börja använda den nya versionen.
+Byt ut de ändrade filerna i samma repo. Räkna också upp versionsnumret i raden `const cacheName = prefix + '…';` i `sw.js` (till exempel från `'2'` till `'3'`) och spara ändringarna tillsammans. Då hämtar spelet nästa version när spelaren är online. En öppen spelomgång kan avslutas i lugn och ro. Stäng alla öppna fönster med spelet och öppna det igen för att börja använda den nya versionen.
 
 ## Medverkande
 
