@@ -1,0 +1,18 @@
+{
+  "id": "./",
+  "name": "Soliga Staden",
+  "short_name": "Soliga Staden",
+  "description": "Utforska staden, provkör 37 fordon och flyg till rymden med Aurora.",
+  "lang": "sv",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#263631",
+  "theme_color": "#263631",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    { "src": "./ikon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "./ikon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "./ikon-maskbar.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
