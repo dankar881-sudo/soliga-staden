@@ -1,6 +1,6 @@
 // Sparar hela spelet på enheten, så att det går att spela utan internet.
 // Versionen ska vara samma här, i index.html och i uppdatera.html. "npm test" kontrollerar det.
-const version = '14.1';
+const version = '14.2';
 const scope = self.registration.scope;
 // Adressen ingår i namnet, eftersom flera projekt på GitHub Pages delar samma lagring.
 const prefix = 'soliga-staden:' + scope + ':';
