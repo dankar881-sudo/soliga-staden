@@ -66,6 +66,6 @@ test('molnsparningen skriver aldrig över en nyare version', async () => {
 test('andra webbplatser och trasiga anrop nekas', async () => {
   const api = setup();
   assert.equal((await api('room', {op: 'create', p: [0, 0, 0, 0, -1]}, 'https://annan.test')).status, 403);
-  assert.equal((await api('room', {op: 'create', p: [0, 0, 0, 0, 40]})).status, 400);
+  assert.equal((await api('room', {op: 'create', p: [0, 0, 0, 0, 45]})).status, 400);
   assert.equal((await api('load', {auth: 'fel'})).status, 400);
 });

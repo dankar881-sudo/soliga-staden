@@ -35,6 +35,6 @@ test('allt som sparas offline och allt i manifestet publiceras', async () => {
 
 test('spelet och servern har samma lista med passagerarplatser', () => {
   const list = text => text.match(/seats(?:14)?\s*=\s*\[([\d,\s]+)\]/)[1].split(',').map(Number);
-  assert.equal(list(server).length, 40);
+  assert.equal(list(server).length, 45);
   assert.deepEqual(list(html), list(server));
 });
