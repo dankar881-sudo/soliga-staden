@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="sv">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#263631">
+<title>Uppdatera Soliga Staden</title>
+<link rel="icon" href="./ikon-192.png">
+<style>
+body{display:grid;place-content:center;min-height:100vh;min-height:100dvh;margin:0;padding:24px;box-sizing:border-box;background:#263631;color:#fff4dc;font:500 17px/1.5 system-ui}
+main{max-width:34ch}small{color:#a0e9d4;font:700 13px/1.5 system-ui;letter-spacing:.8px}h1{margin:4px 0 10px;font:400 44px/1.05 Georgia,serif}
+a,button{display:inline-block;margin-top:14px;padding:13px 20px;border:0;border-radius:10px;background:#ffd98a;color:#16302b;font:700 16px system-ui;text-decoration:none;cursor:pointer}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<main>
+<small>UPPDATERING · 14.1</small>
+<h1>Soliga Staden</h1>
+<p id="state" role="status">Hämtar spelets startfiler. Det kan ta en stund. Dina sparningar ligger kvar.</p>
+<button id="again" type="button" hidden>Försök igen</button>
+<a id="open" href="./" hidden>Öppna spelet</a>
+</main>
+<script>
+// Reservväg om spelet inte startar: hämtar den senaste versionen och låter den ta över direkt.
+(async () => {
+  const state = document.getElementById('state'), again = document.getElementById('again'), open = document.getElementById('open');
+  again.onclick = () => location.reload();
+  const reach = (worker, goals) => new Promise((resolve, reject) => {
+    const look = () => { if (goals.includes(worker.state)) resolve(); else if (worker.state === 'redundant') reject(Error('Versionen kunde inte sparas')); };
+    worker.addEventListener('statechange', look); look();
+  });
+  try {
+    if (!('serviceWorker' in navigator)) { location.replace('./'); return; }
+    const reg = await navigator.serviceWorker.register('./sw.js', {scope: './', updateViaCache: 'none'});
+    if (!reg.installing) await reg.update();
+    const fresh = reg.installing || reg.waiting;
+    if (fresh) {
+      await reach(fresh, ['installed', 'activating', 'activated']);
+      fresh.postMessage('repair-start');
+      await reach(fresh, ['activated']);
+    }
+    state.textContent = 'Klart. Spelet öppnas.';
+    location.replace('./');
+  } catch {
+    state.textContent = 'Startfilerna kunde inte hämtas. Kontrollera anslutningen och försök igen. Dina sparningar ligger kvar.';
+    again.hidden = open.hidden = false;
+  }
+})();
+</script>
+</body>
+</html>

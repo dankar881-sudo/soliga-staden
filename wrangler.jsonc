@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "soliga-staden",
+  "main": "server/worker.mjs",
+  "compatibility_date": "2026-11-17",
+  "workers_dev": true,
+  "keep_vars": true,
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  },
+  // Molnsparningen. Tabellen "saves" finns redan i databasen.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "soliga-staden", "database_id": "4b5b639e-8001-4abc-9b1f-3ecffae6cfc4" }
+  ],
+  // Rummen i "Spela ihop". Klassen GameRoom är redan skapad på Cloudflare, så här ska ingen
+  // "migrations"-del finnas. Wrangler varnar för det vid publicering, och det är väntat.
+  "durable_objects": {
+    "bindings": [{ "name": "ROOMS", "class_name": "GameRoom" }]
+  }
+}

@@ -1,0 +1,46 @@
+name: Publicera Soliga Staden
+
+# Testar spelet och publicerar det till Cloudflare vid varje push till main.
+# GitHub Pages publicerar samma filer av sig själv.
+# Hemligheter under Settings → Secrets and variables → Actions:
+#   CLOUDFLARE_API_TOKEN  – för att publicera (mallen "Edit Cloudflare Workers")
+#   CLOUDFLARE_ACCOUNT_ID – behövs bara om nyckeln ser flera konton
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-soliga-staden
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Finns nyckeln till Cloudflare?
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::error::Hemligheten CLOUDFLARE_API_TOKEN saknas i det här repot. Lägg in den under Settings → Secrets and variables → Actions och kör om."
+            exit 1
+          fi
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      - name: Publicera till Cloudflare
+        run: npm run deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Kontrollera att rätt version ligger ute
+        run: node tools/check-live.mjs https://soliga-staden.dankar881.workers.dev/

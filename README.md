@@ -1,30 +1,50 @@
 # Soliga Staden
 
-Ett svenskt 3D-spel för mobil och dator. Utforska staden, provkör 37 fordon eller starta vid rymdhamnen och flyg med Aurora. Projektet kan publiceras direkt på GitHub Pages.
+Ett svenskt 3D-spel för mobil och dator. Utforska staden med en djurkompis, kör 40 fordon, ta jobb, tävla i cupen, dyk i havet och flyg till månen med Aurora.
 
-## Publicera på GitHub
+| Adress | Innehåll |
+| --- | --- |
+| **<https://soliga-staden.dankar881.workers.dev>** | Hela spelet, med Spela ihop och Molnet |
+| <https://dankar881-sudo.github.io/soliga-staden/> | Samma spel utan server, så Spela ihop och Molnet fungerar inte här |
 
-1. Packa upp ZIP-filen på din mobil eller dator.
-2. Skapa ett publikt GitHub-repo, exempelvis `soliga-staden`.
-3. Välj **Add file → Upload files**. I ett tomt repo kan du välja **uploading an existing file**. Markera alla uppackade filer och välj **Commit changes**. Du ska kunna se `index.html`, `sw.js` och `app.webmanifest` direkt i repots fillista.
-4. Öppna **Settings → Pages**. Under **Build and deployment**, välj **Deploy from a branch**, grenen **main** och mappen **/(root)**. Klicka på **Save**.
-5. När publiceringen är klar, öppna **Visit site** från samma sida. För repoexemplet får adressen formen `https://DITT-ANVÄNDARNAMN.github.io/soliga-staden/`.
+Sparningar ligger på enheten och är knutna till adressen man spelar på.
 
-[GitHubs guide till publicering från en gren](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+## Så publiceras spelet
+
+En push till `main` räcker.
+
+- **Cloudflare** — GitHub Actions kör testerna, publicerar och kontrollerar att rätt version ligger ute (`.github/workflows/deploy.yml`). Det kräver hemligheten `CLOUDFLARE_API_TOKEN` under **Settings → Secrets and variables → Actions**. Skapa nyckeln på Cloudflare med mallen **Edit Cloudflare Workers**.
+- **GitHub Pages** — publicerar filerna i repots rot av sig själv.
+
+## Ny version
+
+1. Ändra versionen på fyra ställen: `index.html` (sidans titel och `updateMark131`), `sw.js`, `uppdatera.html` och `package.json`.
+2. Kör `npm test`. Testet säger till om något ställe är glömt.
+3. Pusha till `main`.
+
+Den som redan har spelet får frågan i spelet: **Meny → Paus & hjälp → Uppdatera och starta om**. Om spelet inte startar finns en reservsida på `/uppdatera`, som hämtar den senaste versionen utan att röra sparningarna.
+
+## Filerna
+
+| Fil | Uppgift |
+| --- | --- |
+| `index.html` | Hela spelet: grafik, ljud, värld och menyer |
+| `installation.js` | Installationsknappen, offlinekopian och uppdateringar |
+| `sw.js` | Sparar spelet på enheten så att det går att spela utan internet |
+| `uppdatera.html` | Reservsidan för uppdatering |
+| `server/worker.mjs` | Servern på Cloudflare: rum för Spela ihop och krypterad molnsparning |
+| `wrangler.jsonc` | Kopplar servern till databasen `soliga-staden` och rummen |
+| `tools/`, `test/` | Bygge, kontroll av den publicerade versionen och tester |
+
+Listan med passagerarplatser finns både i spelet (`seats14`) och i servern (`seats`). Ordningen på fordonen får inte ändras utan att båda ändras.
 
 ## Installera och spela offline
 
-Öppna spelets publicerade adress med internetanslutning första gången och vänta tills startsidan visar **Redo för offlinespel**.
+Öppna spelets adress med internet första gången och vänta tills startsidan visar **Redo för offlinespel**.
 
-- **Android** — öppna sidan i Chrome och tryck på **Installera spelet**. Du kan också välja **⋮ → Installera och skapa genväg → Installera** i Chrome.
-- **iPhone och iPad** — öppna sidan i Safari, välj **Dela → Lägg till på hemskärmen** och bekräfta.
-- **Dator** — i Chrome eller Edge kan du använda installationsknappen i spelet eller installationsikonen i adressfältet.
-
-Starta sedan **Soliga Staden** från appikonen. Hela spelvärlden och fordonsparken sparas lokalt för offlinespel. Spelaren behöver en webbläsare med WebGL.
-
-## Uppdatera en publicerad version
-
-Byt ut de ändrade filerna i samma repo. Räkna också upp versionsnumret i raden `const cacheName = prefix + '…';` i `sw.js` (till exempel från `'2'` till `'3'`) och spara ändringarna tillsammans. Då hämtar spelet nästa version när spelaren är online. En öppen spelomgång kan avslutas i lugn och ro. Stäng alla öppna fönster med spelet och öppna det igen för att börja använda den nya versionen.
+- **Android** — öppna sidan i Chrome och tryck på **Installera spelet**.
+- **iPhone och iPad** — öppna sidan i Safari, välj **Dela → Lägg till på hemskärmen**.
+- **Dator** — använd installationsknappen i spelet eller ikonen i adressfältet i Chrome eller Edge.
 
 ## Medverkande
 
