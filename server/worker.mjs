@@ -3,7 +3,7 @@ const token = () => hex(crypto.getRandomValues(new Uint8Array(12)));
 const reply = (data,status=200) => Response.json(data,{status,headers:{"Cache-Control":"no-store"}});
 const fail = (status,error) => reply({error},status);
 const valid = p => Array.isArray(p)&&p.length===5&&p.every(n=>Number.isFinite(n)&&Math.abs(n)<100000)
-  &&Number.isInteger(p[4])&&p[4]>=-2&&p[4]<40;
+  &&Number.isInteger(p[4])&&p[4]>=-2&&p[4]<seats.length;
 const limits = new Map();
 function allowed(request,kind) {
   const key=(request.headers.get("CF-Connecting-IP")||"local")+kind, now=Date.now();
@@ -61,7 +61,7 @@ export default {
   }
 };
 // Seat counts exclude the driver. Index order matches the stable garage catalogue.
-const seats = [3,1,3,1,3,3,1,3,3,1,3,1,1,3,1,1,0,1,3,1,0,3,0,3,1,3,1,0,3,3,3,3,3,1,3,0,1,3,0,3];
+const seats = [3,1,3,1,3,3,1,3,3,1,3,1,1,3,1,1,0,1,3,1,0,3,0,3,1,3,1,0,3,3,3,3,3,1,3,0,1,3,0,3,3,3,1,1,0];
 export class GameRoom {
   constructor(state){
     this.state=state;

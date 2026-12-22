@@ -50,6 +50,12 @@ Listan med passagerarplatser finns både i spelet (`seats14`) och i servern (`se
 
 - Människorna och deras inspelade rörelser från [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), MIT-licens i [ROCKETBOX-LICENSE.txt](ROCKETBOX-LICENSE.txt). Figurerna har förenklats och packats för spelet.
 - Djur, träd, gräs och bark är gjorda för spelet.
+- 1959 Cadillac Eldorado Biarritz Convertible av [OUTPISTON](https://sketchfab.com/3d-models/1959-cadillac-eldorado-biarritz-convertible-49d115809f8649de9fcd06d8d88d4c21), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+- 1970 Buick GSX av [OUTPISTON](https://sketchfab.com/3d-models/1970-buick-gsx-121bbfc2b4ef4c72a52f4c664765e69c), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+- 2000 Ford Mustang SVT Cobra R av [Ddiaz Design](https://sketchfab.com/3d-models/2000-ford-mustang-svt-cobra-r-b47749527ffe47ef987bb0f50561afb7), [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+- Lamborghini Aventador Roadster av [vecarz](https://sketchfab.com/3d-models/lamborghini-aventador-roadster-wwwvecarzcom-f2d7da886a6840b6a1e9ccc6e09675f4), [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/).
+- Su-27SM Flanker av [Jeyhun1985](https://sketchfab.com/3d-models/su-27sm-flanker-with-r-77-3bf06ca3ca4e4028a19d25cc35488f74), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Robotarna är borttagna och landningsstället är gjort för spelet.
+- De fem modellerna ovan är förenklade, har fått inbakad skuggning, nya material och (bilarna) svenska skyltar. De bearbetade bilmodellerna från OUTPISTON och Ddiaz Design delas under samma licens, CC BY-NC-SA 4.0. NC betyder att spelet inte får användas kommersiellt så länge de modellerna är med.
 - Ferrari 458 Italia av [vicent091036](https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modellen har förenklats och fått animerade hjul och anpassade material.
 - Miljöfotografier och ytmaterial från [Poly Haven](https://polyhaven.com/), CC0.
 - Jordtextur från [Solar System Scope](https://www.solarsystemscope.com/textures/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bilden har förminskats och komprimerats.
