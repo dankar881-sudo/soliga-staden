@@ -48,7 +48,8 @@ Listan med passagerarplatser finns både i spelet (`seats14`) och i servern (`se
 
 ## Medverkande
 
-- Människornas kroppar bygger på grundmodellen från [MakeHuman](https://github.com/makehumancommunity/makehuman), [CC0](https://creativecommons.org/publicdomain/zero/1.0/). Kläder, hår, djur, träd och gräs är egna.
+- Människorna och deras inspelade rörelser från [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox), MIT-licens i [ROCKETBOX-LICENSE.txt](ROCKETBOX-LICENSE.txt). Figurerna har förenklats och packats för spelet.
+- Djur, träd, gräs och bark är gjorda för spelet.
 - Ferrari 458 Italia av [vicent091036](https://sketchfab.com/models/57bf6cc56931426e87494f554df1dab6), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Modellen har förenklats och fått animerade hjul och anpassade material.
 - Miljöfotografier och ytmaterial från [Poly Haven](https://polyhaven.com/), CC0.
 - Jordtextur från [Solar System Scope](https://www.solarsystemscope.com/textures/), [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Bilden har förminskats och komprimerats.
